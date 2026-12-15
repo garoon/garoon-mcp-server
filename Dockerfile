@@ -1,4 +1,4 @@
-FROM node:22@sha256:82693da96a4e38b8c0e2bf0c5df58fcb86d2d25e5a235c07748f09bfa38567c2 AS build
+FROM node:22@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS build
 
 # CI sets this to true so a missing npm_auth secret fails the build instead of
 # silently installing from the public registry. scripts/build-docker.sh leaves
@@ -42,7 +42,7 @@ RUN --mount=type=secret,id=npm_auth \
     pnpm install --prod && \
     rm -f ~/.npmrc
 
-FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:b0b1352373f14fe86376d423e6d283ea6b85b912ff55ca89bed8d2fe11c257b8
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533
 LABEL org.opencontainers.image.source=https://github.com/garoon/garoon-mcp-server
 
 WORKDIR /app
