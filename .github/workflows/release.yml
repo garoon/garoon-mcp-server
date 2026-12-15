@@ -158,6 +158,17 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # A published version cannot be replaced, so confirm it before publishing.
+      - name: Verify package version
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare-release.outputs.no_prefix_version }}
+        run: |
+          ACTUAL_VERSION=$(jq -r '.version' package.json)
+          if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "::error::package.json has version ${ACTUAL_VERSION}, expected ${EXPECTED_VERSION}"
+            exit 1
+          fi
+
       - name: Publish package
         if: steps.published.outputs.exists == 'false'
         run: |
