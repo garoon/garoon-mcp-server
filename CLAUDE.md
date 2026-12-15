@@ -184,6 +184,16 @@ User-facing documentation (`README.md`, `README_en.md`, and the user-visible des
 - The release task checks whether these files reflect every change included in the release and updates them at that point.
 - `CLAUDE.md`, code comments, and tool `description` strings are part of the implementation and are updated together with the code.
 
+### Versioning
+
+The `version` fields of `package.json` and `manifest.json` (and the generated `src/build-constants.ts`) are fixed to the placeholder `0.0.0-development` in the repository. Do not change them in a pull request.
+
+- The release version is the `version` input of the Release workflow (`.github/workflows/release.yml`), which must name an existing release draft.
+- The `.github/actions/set-version` action writes that version into the checkout of each job that builds a distributable (MCPB package, npm package, Docker image). The result is never committed.
+- Because every distributable takes its version from the same input, the versions of the GitHub Release, the MCPB manifest, the npm package, and the Docker image tag match without a version-update pull request.
+- The Update Release Draft workflow attaches an MCPB package built with the version of the draft, for testing before the release. The Release workflow builds the package again and replaces it before publishing.
+- Other builds, including local builds and the `dev` Docker image, report `0.0.0-development`.
+
 ### Testing Strategy
 
 - Uses Vitest as the test runner

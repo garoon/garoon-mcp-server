@@ -1,0 +1,31 @@
+name: set-version
+description: Write the release version into package.json and manifest.json of the checkout
+# The repository keeps a placeholder version (0.0.0-development). The release
+# version exists only in the workspace of the job that builds a distributable,
+# so that every distributable takes its version from the same workflow input.
+# Side effects:
+# - package.json and manifest.json are modified and hidden from `git status`.
+
+inputs:
+  version:
+    description: "Release version without the v prefix (e.g., 1.4.0)"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write version
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid version: ${VERSION}"
+          exit 1
+        fi
+        for file in package.json manifest.json; do
+          jq --arg version "$VERSION" '.version = $version' "$file" > "$file.tmp"
+          mv "$file.tmp" "$file"
+          # `pnpm publish` refuses to run on a working tree with uncommitted changes.
+          git update-index --skip-worktree "$file"
+        done

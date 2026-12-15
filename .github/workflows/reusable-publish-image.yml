@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: true
+      version:
+        description: "Release version without the v prefix to build the image with. The placeholder version in the repository is used when empty"
+        required: false
+        type: string
+        default: ""
 
 defaults:
   run:
@@ -53,6 +58,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set release version
+        if: inputs.version != ''
+        uses: ./.github/actions/set-version
+        with:
+          version: ${{ inputs.version }}
 
       - name: Setup Takumi Guard
         id: takumi-guard
