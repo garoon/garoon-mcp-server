@@ -94,6 +94,9 @@ jobs:
               exit 1
             fi
           done
+          # The .mjs extension makes Node.js load the file as an ES module outside the package.
+          unzip -p build/garoon-mcp-server.mcpb dist/build-constants.js > "$RUNNER_TEMP/build-constants.mjs"
+          node scripts/verify-build-version.js "$EXPECTED_VERSION" "$RUNNER_TEMP/build-constants.mjs"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -168,6 +171,7 @@ jobs:
             echo "::error::package.json has version ${ACTUAL_VERSION}, expected ${EXPECTED_VERSION}"
             exit 1
           fi
+          node scripts/verify-build-version.js "$EXPECTED_VERSION"
 
       - name: Publish package
         if: steps.published.outputs.exists == 'false'

@@ -96,5 +96,6 @@ jobs:
           # silently installing from the public registry.
           build-args: |
             REQUIRE_NPM_AUTH=true
+            EXPECTED_VERSION=${{ inputs.version }}
         env:
           DOCKER_BUILD_SUMMARY: false
