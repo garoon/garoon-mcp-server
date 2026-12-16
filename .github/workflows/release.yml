@@ -8,6 +8,8 @@ on:
         required: true
         type: string
 
+# The Update Release Draft workflow shares this group, so that it cannot
+# rewrite the draft or its MCPB package while a release is in progress.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -147,6 +149,10 @@ jobs:
 
       # npmjs rejects a version that is already published. Skipping it lets a
       # run that failed in a later job be started again with the same version.
+      # The skip is limited to a package published from the commit of this run,
+      # because the other distributables of this run are built from this commit
+      # and a published version cannot be replaced. The commit is read from the
+      # provenance that npmjs records for the published package.
       - name: Check if the version is already published
         id: published
         env:
@@ -155,7 +161,13 @@ jobs:
           PACKAGE_NAME=$(jq -r '.name' package.json)
           PUBLISHED_VERSION=$(npm view "${PACKAGE_NAME}@${VERSION}" version --registry=https://registry.npmjs.org/ 2>/dev/null || true)
           if [ "$PUBLISHED_VERSION" = "$VERSION" ]; then
-            echo "${PACKAGE_NAME}@${VERSION} is already published. Skipping."
+            ATTESTATIONS_URL=$(npm view "${PACKAGE_NAME}@${VERSION}" dist.attestations.url --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+            PUBLISHED_COMMIT=$(curl -fsSL "$ATTESTATIONS_URL" | jq -r '.attestations[] | select(.predicateType == "https://slsa.dev/provenance/v1") | .bundle.dsseEnvelope.payload | @base64d | fromjson | .predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit' || true)
+            if [ "$PUBLISHED_COMMIT" != "$GITHUB_SHA" ]; then
+              echo "::error::${PACKAGE_NAME}@${VERSION} is already published from commit '${PUBLISHED_COMMIT}', not from ${GITHUB_SHA}. Release the current commit with the next version."
+              exit 1
+            fi
+            echo "${PACKAGE_NAME}@${VERSION} is already published from this commit. Skipping."
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"

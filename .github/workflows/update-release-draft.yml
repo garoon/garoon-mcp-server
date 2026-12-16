@@ -6,6 +6,12 @@ on:
       - main
   workflow_dispatch:
 
+# The Release workflow shares this group, so that this workflow cannot rewrite
+# the draft or its MCPB package while a release is in progress.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

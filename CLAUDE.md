@@ -192,6 +192,8 @@ The `version` fields of `package.json` and `manifest.json` (and the generated `s
 - The `.github/actions/set-version` action writes that version into the checkout of each job that builds a distributable (MCPB package, npm package, Docker image). The result is never committed.
 - Because every distributable takes its version from the same input, the versions of the GitHub Release, the MCPB manifest, the npm package, and the Docker image tag match without a version-update pull request.
 - The User-Agent header and the MCP server information take their version from the `VERSION` constant that the build generates from `package.json`. The Release workflow verifies this constant in every distributable with `scripts/verify-build-version.js` before publishing.
+- A run of the Release workflow that failed after the npm package was published is continued with "Re-run failed jobs", which uses the same commit. A new run from another commit fails, because the published npm package cannot be replaced and would differ from the other distributables. In that case, release the current commit with the next version.
+- The Release workflow and the Update Release Draft workflow share one `concurrency` group, so the draft is not rewritten while a release is in progress.
 - The Update Release Draft workflow attaches an MCPB package built with the version of the draft, for testing before the release. The Release workflow builds the package again and replaces it before publishing.
 - Other builds, including local builds and the `dev` Docker image, report `0.0.0-development`.
 
