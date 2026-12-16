@@ -10,9 +10,12 @@ on:
 
 # The Update Release Draft workflow shares this group, so that it cannot
 # rewrite the draft or its MCPB package while a release is in progress.
+# queue: max keeps every pending run. Without it, a later run replaces the
+# pending one, so a merge to main could cancel a release that is waiting.
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
