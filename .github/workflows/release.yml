@@ -8,98 +8,112 @@ on:
         required: true
         type: string
 
+# The Update Release Draft workflow shares this group, so that it cannot
+# rewrite the draft or its MCPB package while a release is in progress.
+# queue: max keeps every pending run. Without it, a later run replaces the
+# pending one, so a merge to main could cancel a release that is waiting.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+# The jobs run in sequence and the GitHub Release is published last, so a
+# published release always means that every other distributable is available.
 jobs:
-  check-draft:
-    name: Check Release Draft
+  prepare-release:
+    name: Prepare Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
-      draft_exists: ${{ steps.check.outputs.draft_exists }}
+      no_prefix_version: ${{ steps.validate.outputs.no_prefix_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check if draft release exists
-        id: check
+      - name: Validate version format
+        id: validate
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
-          # Check if the specified version exists and is a draft
-          if ! gh release view "${{ github.event.inputs.version }}" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q true; then
-            echo "Error: Draft release ${{ github.event.inputs.version }} not found or not a draft"
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version: ${VERSION}. Expected a value such as v1.2.3"
+            exit 1
+          fi
+          echo "no_prefix_version=${VERSION#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Check if draft release exists
+        env:
+          VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "$VERSION" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q true; then
+            echo "::error::Draft release ${VERSION} not found or not a draft"
             echo "Available draft releases:"
             gh release list --limit 100 | grep "Draft" || echo "No draft releases found"
             exit 1
           fi
-          echo "Found draft release: ${{ github.event.inputs.version }}"
-          echo "draft_exists=true" >> $GITHUB_OUTPUT
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          echo "Found draft release: ${VERSION}"
 
-  prepare-release:
-    name: Prepare Release
-    needs: check-draft
-    runs-on: ubuntu-latest
-    outputs:
-      no_prefix_version: ${{ steps.create_no_prefix_version_string.outputs.no_prefix_version }}
-    steps:
-      - name: Create no prefix version string
-        id: create_no_prefix_version_string
-        run: |
-          VERSION="${{ github.event.inputs.version }}"
-          # Remove the "v" prefix if it exists in semantic versioning format
-          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-.*)?$ ]]; then
-            NO_PREFIX_VERSION="${VERSION#v}"
-          else
-            NO_PREFIX_VERSION="$VERSION"
-          fi
-          echo "no_prefix_version=$NO_PREFIX_VERSION" >> "$GITHUB_OUTPUT"
-
-  validate-versions:
-    name: Validate Version Consistency
+  build-mcpb:
+    name: Build MCPB Package
     needs: prepare-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check version consistency
+      # No cache: the MCPB package is shipped with the release, so every
+      # dependency in it must come through Takumi Guard.
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
+        with:
+          bot-id: ${{ vars.TAKUMI_GUARD_BOT_ID }}
+          cache: "false"
+
+      - name: Set release version
+        uses: ./.github/actions/set-version
+        with:
+          version: ${{ needs.prepare-release.outputs.no_prefix_version }}
+
+      - name: Build MCPB
         run: |
-          EXPECTED_VERSION="${{ needs.prepare-release.outputs.no_prefix_version }}"
-          PACKAGE_VERSION=$(jq -r '.version' package.json)
-          MANIFEST_VERSION=$(jq -r '.version' manifest.json)
-          echo "Expected version: $EXPECTED_VERSION"
-          echo "package.json version: $PACKAGE_VERSION"
-          echo "manifest.json version: $MANIFEST_VERSION"
+          pnpm install --frozen-lockfile
+          pnpm run build:mcpb
 
-          if [ "$PACKAGE_VERSION" != "$EXPECTED_VERSION" ] || [ "$MANIFEST_VERSION" != "$EXPECTED_VERSION" ]; then
-            echo "ERROR: Version mismatch detected. Please update the versions to $EXPECTED_VERSION"
-            exit 1
-          fi
+      - name: Verify versions inside the MCPB package
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare-release.outputs.no_prefix_version }}
+        run: |
+          for file in manifest.json package.json; do
+            ACTUAL_VERSION=$(unzip -p build/garoon-mcp-server.mcpb "$file" | jq -r '.version')
+            echo "${file} in the MCPB package: ${ACTUAL_VERSION}"
+            if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+              echo "::error::${file} in the MCPB package has version ${ACTUAL_VERSION}, expected ${EXPECTED_VERSION}"
+              exit 1
+            fi
+          done
+          # The .mjs extension makes Node.js load the file as an ES module outside the package.
+          unzip -p build/garoon-mcp-server.mcpb dist/build-constants.js > "$RUNNER_TEMP/build-constants.mjs"
+          node scripts/verify-build-version.js "$EXPECTED_VERSION" "$RUNNER_TEMP/build-constants.mjs"
 
-          echo "All versions are consistent!"
-
-  publish-docker-image:
-    name: Publish Docker Image
-    needs:
-      - check-draft
-      - prepare-release
-      - validate-versions
-    if: needs.check-draft.outputs.draft_exists == 'true'
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: ./.github/workflows/reusable-publish-image.yml
-    with:
-      tags: "${{ needs.prepare-release.outputs.no_prefix_version }},latest"
-      push: true
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: garoon-mcp-server.mcpb
+          path: build/garoon-mcp-server.mcpb
 
   publish-npm-package:
     name: Publish to npmjs
     needs:
-      - check-draft
-      - validate-versions
-    if: needs.check-draft.outputs.draft_exists == 'true'
+      - prepare-release
+      - build-mcpb
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -122,6 +136,11 @@ jobs:
       - name: Install npm
         run: npm install -g npm@11.20.0
 
+      - name: Set release version
+        uses: ./.github/actions/set-version
+        with:
+          version: ${{ needs.prepare-release.outputs.no_prefix_version }}
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -131,18 +150,72 @@ jobs:
           git update-index --skip-worktree src/build-constants.ts
           pnpm run build
 
+      # npmjs rejects a version that is already published. Skipping it lets a
+      # run that failed in a later job be started again with the same version.
+      # The skip is limited to a package published from the commit of this run,
+      # because the other distributables of this run are built from this commit
+      # and a published version cannot be replaced. The commit is read from the
+      # provenance that npmjs records for the published package.
+      - name: Check if the version is already published
+        id: published
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.no_prefix_version }}
+        run: |
+          PACKAGE_NAME=$(jq -r '.name' package.json)
+          PUBLISHED_VERSION=$(npm view "${PACKAGE_NAME}@${VERSION}" version --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+          if [ "$PUBLISHED_VERSION" = "$VERSION" ]; then
+            ATTESTATIONS_URL=$(npm view "${PACKAGE_NAME}@${VERSION}" dist.attestations.url --registry=https://registry.npmjs.org/ 2>/dev/null || true)
+            PUBLISHED_COMMIT=$(curl -fsSL "$ATTESTATIONS_URL" | jq -r '.attestations[] | select(.predicateType == "https://slsa.dev/provenance/v1") | .bundle.dsseEnvelope.payload | @base64d | fromjson | .predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit' || true)
+            if [ "$PUBLISHED_COMMIT" != "$GITHUB_SHA" ]; then
+              echo "::error::${PACKAGE_NAME}@${VERSION} is already published from commit '${PUBLISHED_COMMIT}', not from ${GITHUB_SHA}. Release the current commit with the next version."
+              exit 1
+            fi
+            echo "${PACKAGE_NAME}@${VERSION} is already published from this commit. Skipping."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A published version cannot be replaced, so confirm it before publishing.
+      - name: Verify package version
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare-release.outputs.no_prefix_version }}
+        run: |
+          ACTUAL_VERSION=$(jq -r '.version' package.json)
+          if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "::error::package.json has version ${ACTUAL_VERSION}, expected ${EXPECTED_VERSION}"
+            exit 1
+          fi
+          node scripts/verify-build-version.js "$EXPECTED_VERSION"
+
       - name: Publish package
+        if: steps.published.outputs.exists == 'false'
         run: |
           pnpm publish
         env:
           NPM_CONFIG_PROVENANCE: true
 
+  publish-docker-image:
+    name: Publish Docker Image
+    needs:
+      - prepare-release
+      - publish-npm-package
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/reusable-publish-image.yml
+    with:
+      tags: "${{ needs.prepare-release.outputs.no_prefix_version }},latest"
+      push: true
+      version: ${{ needs.prepare-release.outputs.no_prefix_version }}
+
   publish-release:
     name: Publish Release
     needs:
-      - check-draft
-      - validate-versions
-    if: needs.check-draft.outputs.draft_exists == 'true'
+      - build-mcpb
+      - publish-npm-package
+      - publish-docker-image
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -151,10 +224,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Download artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: garoon-mcp-server.mcpb
+          path: ./artifacts
+
+      - name: Upload MCPB package to the release draft
+        env:
+          VERSION: ${{ inputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$VERSION" ./artifacts/garoon-mcp-server.mcpb --clobber
+
       - name: Publish release with Release Drafter
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
-          version: ${{ github.event.inputs.version }}
+          version: ${{ inputs.version }}
           publish: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

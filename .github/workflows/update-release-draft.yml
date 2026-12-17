@@ -6,6 +6,15 @@ on:
       - main
   workflow_dispatch:
 
+# The Release workflow shares this group, so that this workflow cannot rewrite
+# the draft or its MCPB package while a release is in progress.
+# queue: max keeps every pending run. Without it, a later run replaces the
+# pending one, so a merge to main could cancel a release that is waiting.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
 permissions:
   contents: read
 
@@ -45,6 +54,19 @@ jobs:
           bot-id: ${{ vars.TAKUMI_GUARD_BOT_ID }}
           cache: "false"
 
+      # This package is for testing before the release. The Release workflow
+      # builds the package again and replaces this one before publishing.
+      - name: Resolve draft version
+        id: draft-version
+        env:
+          TAG_NAME: ${{ needs.release-draft.outputs.tag_name }}
+        run: echo "no_prefix_version=${TAG_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Set draft version
+        uses: ./.github/actions/set-version
+        with:
+          version: ${{ steps.draft-version.outputs.no_prefix_version }}
+
       - name: Build MCPB
         run: |
           pnpm install --frozen-lockfile
@@ -75,6 +97,7 @@ jobs:
 
       - name: Upload MCPB package
         run: |
-          gh release upload ${{ needs.release-draft.outputs.tag_name }} ./artifacts/garoon-mcp-server.mcpb --clobber
+          gh release upload "$TAG_NAME" ./artifacts/garoon-mcp-server.mcpb --clobber
         env:
+          TAG_NAME: ${{ needs.release-draft.outputs.tag_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

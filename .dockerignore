@@ -15,10 +15,11 @@
 !tsconfig.json
 !license-manager.config.cjs
 
-# Build scripts (only the one used during the build)
+# Build scripts (only the ones used during the build)
 !scripts/
 scripts/*
 !scripts/generate-build-constants.js
+!scripts/verify-build-version.js
 
 # License file copied into the final image
 !LICENSE

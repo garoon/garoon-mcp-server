@@ -26,6 +26,14 @@ RUN --mount=type=secret,id=npm_auth \
     rm -f ~/.npmrc
 
 RUN BUILD_TYPE=docker pnpm run build
+
+# The Release workflow sets this to the release version so that an image
+# reporting another version fails to build. It is empty for other builds,
+# which report the placeholder version of the repository.
+ARG EXPECTED_VERSION=""
+RUN if [ -n "$EXPECTED_VERSION" ]; then \
+        node scripts/verify-build-version.js "$EXPECTED_VERSION"; \
+    fi
 # generate NOTICE file
 RUN pnpm run license:extract
 
