@@ -32,10 +32,16 @@ Each document records the specification that was agreed when the tool was create
 | `garoon-get-schedule-events`         | [schedule/get-schedule-events.md](schedule/get-schedule-events.md)                 | GTM-19690            |
 | `garoon-search-available-times`      | [schedule/search-available-times.md](schedule/search-available-times.md)           | GTM-19521            |
 
+## Status of the specifications
+
+The specifications define the intended behaviour of the server.
+
+- A difference between a specification and the implementation is a defect. Correct the implementation, or revise the specification first when the intended behaviour itself has changed.
+- A pull request that changes the behaviour of a tool updates its specification in the same pull request.
+
 ## Conventions
 
 - A backlog ID (`GTM-XXXXX`) identifies the backlog item that introduced the specification. The backlog itself is not public.
-- The `Required` column of an input table reflects the input schema of the tool (`input-schema.ts`).
+- The `Required` column of an input table states whether the property must be given.
 - `Optional` in the description of an output property means that the property can be absent from the output.
 - The values in the examples are sample data.
-- When a specification and the implementation differ, the implementation and its tests describe the current behaviour.
